@@ -3,164 +3,67 @@ import datetime
 import json
 import logging
 from exceptions import (
-    UnimplementedError,
+    InvalidDateError,
     FetchError,
-    FetchArgsError,
-    FetchMethodError,
     FetchNetworkError,
-    FetchParsingError,
-    FetchUnsupportedError,
+    ParseError,
+    ParseUnsupportedError
 )
-from constants import DATE_MINIMUM, PLUGIN_NAME, VERSION, API_VERSION
-
 from exceptions import logAndRaise
 
+
+DATE_MINIMUM = datetime.datetime.fromisoformat("2002-01-01").date()
 DATE_FMT = "%Y/%m/%d"
+LATEST_RELEASE_DATE = datetime.date.today() + datetime.timedelta(days=-14)
 
-# request types [ Date ]
-# request type restrictions
-# Date : xx/xx/xx - yy/yy/yy
+def fetch(dateString=None):
+    return  _fetch_by_date(dateString)
 
-#  Strange Puzzles
-#
-# 'https://nytsyn.pzzl.com/nytsyn-crossword-mh/nytsyncrossword?date=250409'
-#  Has a vertical column of '.' on the right side the solution geometry
-#
-#  https://nytsyn.pzzl.com/nytsyn-crossword-mh/nytsyncrossword?date=250209
-#  Includes ',' in the character set for solution geometry, this extneds
-#  the row line past the determined column number.
-#  In other puzzles , seems to denote an optional but in this one
-#  there are multiple and the answer i'm looking up don't appear to make optionals
-#  like 'HAIREXT,E,N' for "They might be sewn in at a beauty parlor
-#  like 'BUYGETONEFREE' for "Common Sales Promotion"
-#
-#  https://nytsyn.pzzl.com/nytsyn-crossword-mh/nytsyncrossword?date=250109
-#  Inclues '^' in character set for solution geometry, this extends row line
-#  past the determined column number
-#  *I guess it's rebuses?*
-#
-#  https://nytsyn.pzzl.com/nytsyn-crossword-mh/nytsyncrossword?date=250309
-#  includes ',' in solution geometry character set
-#  in this puzzle this most definitely means optionals
-#  "J,POKER" for "Card/game"
-
-#  Known Well Behaved
-#  https://nytsyn.pzzl.com/nytsyn-crossword-mh/nytsyncrossword?date=250404
-
-# construct a decorator to inspect the available fetch methods elsewhere
-FETCH_METHODS = {}
-
-
-def fetch_method(name: str, description: str, arguments: dict):
-    def decorator(func):
-        FETCH_METHODS[name] = {
-            "description": description,
-            "arguments": arguments,
-        }
-        return func
-    return decorator
-
-
-def fetch(fetch_request):
-    """
-    Args:
-        fetchRequest
-    Returns:
-        fetchResponse
-    Raises:
-        UnimplementedError,
-        FetchError,
-        FetchMethodError,
-        FetchArgsError,
-        FetchParsingError,
-        FetchUnsupportedError,
-    """
-    method = fetch_request["method"]
-    fetchResponse = None
-    match method:
-        case "date":
-            fetchResponse = _fetch_by_date(*fetch_request["args"])
-        case "today":
-            fetchResponse = _fetch_by_today(*fetch_request["args"])
-        case _:
-            logAndRaise(FetchMethodError,
-                        f" fetch method {method} is invalid")
-    response = {
-        "type": "fetch",
-        "apiVersion": API_VERSION,
-        "fetch": fetchResponse
-    }
-    return response
-
-
-@fetch_method(
-    name="date",
-    description="Fetches the NYT Syndicated crossword for a given date.",
-    arguments=[
-        {
-            "name": "date",
-            "description": "the date release of the puzzle",
-            "constraints": [
-                f"date must be in format {DATE_FMT}",
-                f"date must be after {DATE_MINIMUM}",
-                f"date must be before {str(datetime.datetime.now().date() + datetime.timedelta(days=1))}"
-            ]
-        }
-    ]
-)
 def _fetch_by_date(dateString):
     """
+    Fetch the NYT crossword for the given dateString, if no dateString is provided
+    fetch the latest crossword release. Note, the puzzles comes from the syndicated
+    times, and so the latest puzzle is 2 weeks old.
     Args:
         dateString (string) : the target crossword release date "%Y/%m/%d"
+        dateString (string) : must be in format {DATE_FMT}",
+        dateString (string) : must be after {DATE_MINIMUM}",
+        dateString (string) : must be before {str(datetime.datetime.now().date() + datetime.timedelta(days=1))}"
+            
     Returns:
-        fetchResponse
+        puzzleData
     Raises:
-        FetchArgsError,
-        FetchNetworkError,
-        FetchParsingError,
-        FetchUnsupportedError,
+        InvalidDateError
+        FetchError
+        ParseError
     """
 
-    try:
-        date = datetime.datetime.strptime(dateString, DATE_FMT).date()
-    except ValueError:
-        logAndRaise(FetchArgsError,
-                    f"Unable to parse date format {dateString}")
+    date = None
+
+    if (dateString is None):
+        date = LATEST_RELEASE_DATE
+    else:
+        try:
+            date = datetime.datetime.strptime(dateString, DATE_FMT).date()
+        except ValueError:
+            logAndRaise(InvalidDateError, f"Unable to parse date format {dateString}, it should be in the form {DATE_FMT}")
 
     if date < DATE_MINIMUM:
-        logAndRaise(
-            FetchArgsError, f"date {date} exceeds minimum date {str(DATE_MINIMUM.date)}")
+        logAndRaise( InvalidDateError, f"date {date.strftime(DATE_FMT)} is before the minimum date {DATE_MINIMUM.strftime(DATE_FMT)}")
     if date > datetime.datetime.now().date():
-        logAndRaise(FetchArgsError, f"date {date} exceeds current date")
+        logAndRaise( InvalidDateError, f"date {date.strftime(DATE_FMT)} is after the lastest supported date {LATEST_RELEASE_DATE.strftime(DATE_FMT)}")
 
     text = _get_puzzle_by_date(date)
-    fetchResponse = _parse_puzzle_file(text)
-    return fetchResponse
-
-
-@fetch_method(
-    name="today",
-    description="Fetches the NYT Syndicated crossword for today.",
-    arguments=[]
-)
-def _fetch_by_today():
-    """
-    Returns:
-        puzzle-data (dictionary)  : Compliant to schemas/puzzle-data-schema.json
-    Raises:
-        FetchNetworkError,
-    """
-    text = _get_puzzle_by_date(datetime.date.today())
-    fetchResponse = _parse_puzzle_file(text)
-    return fetchResponse
+    response = _parse_puzzle_file(text)
+    return response
 
 
 def _get_puzzle_by_date(date):
     """
     Args:
-        text (string) : text from file retrieved from nytsyn.pzzl.com endpoint
+        date (date) : crossword release date to fetch
     Returns:
-        raw puzzle date
+        the raw crossword data from nytsyn.pzzl.com for the given release date
     Raises:
         FetchNetworkError:
     """
@@ -181,7 +84,7 @@ def _parse_puzzle_file(text):
     Args:
         text (string) : text from file retrieved from nytsyn.pzzl.com endpoint
     Returns:
-        fetchResponse
+        formatted crossword puzzle data
     Raises:
         FetchParsingError:
         FetchUnsupportedError:
@@ -210,9 +113,9 @@ def _parse_puzzle_file(text):
     # Puzzle Data
     ###################################
 
-    releaseDate = lines[2]  # yymmdd -> yyyymmdd
-    releaseDate = "20"+releaseDate
-    releaseDate = datetime.datetime.strptime(releaseDate, '%Y%m%d')
+    #releaseDate = lines[2]  # yymmdd -> yyyymmdd
+    #releaseDate = "20"+releaseDate
+    #releaseDate = datetime.datetime.strptime(releaseDate, '%Y%m%d')
 
     title = lines[4]
     author = lines[6]
@@ -324,18 +227,13 @@ def _parse_puzzle_file(text):
                     "answer": answer
                 })
 
-    fetchResponse = {
-        "meta": {
-            "plugin": PLUGIN_NAME,
-            "pluginVersion": VERSION,
-            "fetchDate": str(datetime.datetime.now())
-        },
+    response = {
         "columns": columns,
         "rows": rows,
         "clues": clues,
         "title": title,
-        "author": author,
-        "releaseDate": str(releaseDate.date())
+        "author": author
+        #"releaseDate": str(releaseDate.date())
     }
 
-    return fetchResponse
+    return response
