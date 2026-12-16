@@ -14,6 +14,7 @@ from exceptions import logAndRaise
 
 DATE_MINIMUM = datetime.datetime.fromisoformat("2002-01-01").date()
 DATE_FMT = "%Y/%m/%d"
+ESCAPED_DATE_FMT = "%%Y/%%m/%%d"
 LATEST_RELEASE_DATE = datetime.date.today() + datetime.timedelta(days=-14)
 
 def fetch(dateString=None):
